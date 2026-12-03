@@ -1,9 +1,9 @@
 {
   "name": "PS5 Linux Loader - OS Images",
-  "base_url": "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download",
+  "base_url": "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev",
   "repo": "TheRealRexo/PS5-Linux-Loader",
   "images": [
-    { "name": "Ubuntu 26.04", "id": "ubuntu2604", "filename": "ps5-ubuntu2604-os", "parts": 1, "category": "OS Images" },
+    { "name": "Ubuntu 26.04", "id": "ubuntu2604", "filename": "ps5-ubuntu2604", "parts": 1, "category": "OS Images" },
     { "name": "Arch Linux", "id": "arch", "filename": "ps5-arch-os", "parts": 1, "category": "OS Images" },
     { "name": "CachyOS", "id": "cachyos", "filename": "ps5-cachyos-os", "parts": 1, "category": "OS Images" },
     { "name": "Fedora", "id": "fedora", "filename": "ps5-fedora-os", "parts": 1, "category": "OS Images" },
