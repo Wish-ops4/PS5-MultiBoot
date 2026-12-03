@@ -11,15 +11,15 @@ struct image_entry {
 };
 
 static const struct image_entry images_manifest[] = {
-    { "Arch Linux", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-arch-os.img.xz", 1 },
-    { "Bazzite", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-bazzite-os.img.xz", 2 },
-    { "Bazzite (Deck)", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-bazzite-deck-os.img.xz", 3 },
-    { "CachyOS", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-cachyos-os.img.xz", 1 },
-    { "Debian", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-debian-os.img.xz", 1 },
-    { "Fedora", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-fedora-os.img.xz", 1 },
-    { "Proxmox VE", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-proxmox-os.img.xz", 1 },
-    { "SteamOS", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-steamos-os.img.xz", 2 },
-    { "Ubuntu 26.04", "https://github.com/TheRealRexo/PS5-Linux-Loader/releases/latest/download/ps5-ubuntu2604-os.img.xz", 1 },
+    { "Arch Linux", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-arch-os.img.xz", 1 },
+    { "Bazzite", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-bazzite-os.img.xz", 2 },
+    { "Bazzite (Deck)", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-bazzite-deck-os.img.xz", 3 },
+    { "CachyOS", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-cachyos-os.img.xz", 1 },
+    { "Debian", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-debian-os.img.xz", 1 },
+    { "Fedora", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-fedora-os.img.xz", 1 },
+    { "Proxmox VE", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-proxmox-os.img.xz", 1 },
+    { "SteamOS", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-steamos-os.img.xz", 2 },
+    { "Ubuntu 26.04", "https://pub-561df4012f1a46fbbdf618d5cc5941f6.r2.dev/ps5-ubuntu2604.img.xz", 1 },
 };
 
 static const size_t images_manifest_count =
