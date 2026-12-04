@@ -239,8 +239,9 @@ static int hc_get(hc_t *h, const char *url, uint64_t from, int *status,
     return -1;
   }
 
-  if (sceHttp2SendRequest(h->reqId, NULL, 0) != 0) {
-    snprintf(err, el, "send failed");
+  int rc = sceHttp2SendRequest(h->reqId, NULL, 0);
+  if (rc != 0) {
+    snprintf(err, el, "send failed (0x%08x)", (unsigned)rc);
     return -1;
   }
 
@@ -389,9 +390,20 @@ void dl_run(void) {
       dl.has_sidecar = 1;
   }
 
-  if (hc_get(&h, dl.url, from, &st, &len, &known, err, sizeof(err)) != 0) {
-    dfail("Download failed: %s", err);
-    goto done;
+  /* The console's connection can fail transiently; retry before giving up. */
+  for (int attempt = 1;; attempt++) {
+    if (hc_get(&h, dl.url, from, &st, &len, &known, err, sizeof(err)) == 0)
+      break;
+    if (attempt >= 3) {
+      char m[300];
+      snprintf(m, sizeof(m), "Download failed after %d tries: %s", attempt, err);
+      dfail("%s", m);
+      goto done;
+    }
+    snprintf(dl.msg, sizeof(dl.msg), "Connection failed, retrying (%d/3)", attempt);
+    hc_close(&h);
+    hc_init(&h);
+    sleep(3);
   }
   if (st == 200 && from) {
     from = 0; /* server ignored the resume request: start over */
