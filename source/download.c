@@ -41,6 +41,10 @@ int sceHttp2SendRequest(int, const void *, size_t);
 int sceHttp2GetStatusCode(int, int *);
 int sceHttp2ReadData(int, void *, size_t);
 int sceHttp2SetAutoRedirect(int, int);
+int sceSslDisableVerifyOption(int);
+int sceHttp2SslDisableOption(int, int);
+/* Return codes from the experimental verify-off calls, for diagnosis. */
+static int g_verify_off_rc = -999;
 
 /* ---------- tiny SHA-256 (FIPS 180-4), public-domain style ---------- */
 
@@ -217,6 +221,9 @@ static int hc_get(hc_t *h, const char *url, uint64_t from, int *status,
     snprintf(err, el, "SSL init failed (0x%08x)", (unsigned)h->sslCtx);
     return -1;
   }
+  /* Experimental: skip server certificate checks for this download.
+   * The downloaded file is still checked against its SHA-256. */
+  g_verify_off_rc = sceSslDisableVerifyOption(h->sslCtx);
   h->httpCtx = sceHttp2Init(h->netMem, h->sslCtx, 256 * 1024, 1);
   if (h->httpCtx < 0) {
     snprintf(err, el, "HTTP init failed (0x%08x)", (unsigned)h->httpCtx);
@@ -240,11 +247,12 @@ static int hc_get(hc_t *h, const char *url, uint64_t from, int *status,
       snprintf(err, el, "auto-redirect failed");
       return -1;
     }
+    int vrc = sceHttp2SslDisableOption(h->tmplId, 1);
     rc = sceHttp2SendRequest(h->reqId, NULL, 0);
     if (rc == 0)
       break;
-    snprintf(err, el, "send failed (0x%08x), template %d/%d", (unsigned)rc,
-             tv[v][0], tv[v][1]);
+    snprintf(err, el, "send failed (0x%08x), template %d/%d, verify-off %d/%d",
+             (unsigned)rc, tv[v][0], tv[v][1], g_verify_off_rc, vrc);
     sceHttp2DeleteRequest(h->reqId);
     h->reqId = -1;
     sceHttp2DeleteTemplate(h->tmplId);
