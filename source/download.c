@@ -222,28 +222,36 @@ static int hc_get(hc_t *h, const char *url, uint64_t from, int *status,
     snprintf(err, el, "HTTP init failed (0x%08x)", (unsigned)h->httpCtx);
     return -1;
   }
-  h->tmplId = sceHttp2CreateTemplate(h->httpCtx, "ps5-multiboot/1.0", 3, 1);
-  if (h->tmplId < 0) {
-    snprintf(err, el, "template failed (0x%08x)", (unsigned)h->tmplId);
-    return -1;
+  /* Try several HTTP template settings in turn until the send succeeds. */
+  static const int tv[][2] = {{3, 1}, {1, 1}, {2, 1}, {3, 0}};
+  int rc = -1;
+  for (size_t v = 0; v < sizeof(tv) / sizeof(tv[0]); v++) {
+    h->tmplId = sceHttp2CreateTemplate(h->httpCtx, "ps5-multiboot/1.0", tv[v][0], tv[v][1]);
+    if (h->tmplId < 0) {
+      snprintf(err, el, "template failed (0x%08x)", (unsigned)h->tmplId);
+      return -1;
+    }
+    h->reqId = sceHttp2CreateRequestWithURL(h->tmplId, "GET", url, 0);
+    if (h->reqId < 0) {
+      snprintf(err, el, "request failed (0x%08x)", (unsigned)h->reqId);
+      return -1;
+    }
+    if (sceHttp2SetAutoRedirect(h->reqId, 1) != 0) {
+      snprintf(err, el, "auto-redirect failed");
+      return -1;
+    }
+    rc = sceHttp2SendRequest(h->reqId, NULL, 0);
+    if (rc == 0)
+      break;
+    snprintf(err, el, "send failed (0x%08x), template %d/%d", (unsigned)rc,
+             tv[v][0], tv[v][1]);
+    sceHttp2DeleteRequest(h->reqId);
+    h->reqId = -1;
+    sceHttp2DeleteTemplate(h->tmplId);
+    h->tmplId = -1;
   }
-
-  h->reqId = sceHttp2CreateRequestWithURL(h->tmplId, "GET", url, 0);
-  if (h->reqId < 0) {
-    snprintf(err, el, "request failed (0x%08x)", (unsigned)h->reqId);
+  if (rc != 0)
     return -1;
-  }
-
-  if (sceHttp2SetAutoRedirect(h->reqId, 1) != 0) {
-    snprintf(err, el, "auto-redirect failed");
-    return -1;
-  }
-
-  int rc = sceHttp2SendRequest(h->reqId, NULL, 0);
-  if (rc != 0) {
-    snprintf(err, el, "send failed (0x%08x)", (unsigned)rc);
-    return -1;
-  }
 
   if (sceHttp2GetStatusCode(h->reqId, status) != 0) {
     snprintf(err, el, "status read failed");
