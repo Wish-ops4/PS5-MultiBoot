@@ -5,6 +5,7 @@
 #include "images_manifest.h"
 
 #include <arpa/inet.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -877,6 +878,84 @@ static int read_body(int cfd, char *req, int total, int clen) {
   return have;
 }
 
+/* Runs the OS image download and optional XZ decode off the web server
+ * thread so the page stays responsive and /dlprogress can report progress. */
+static void *download_worker(void *arg) {
+  (void)arg;
+  dl_run();
+  if (dl.state != DL_DONE)
+    return NULL;
+  /* Keep reporting "running" until the raw image is written. */
+  dl.state = DL_RUNNING;
+  snprintf(dl.msg, sizeof(dl.msg), "Decompressing image");
+  /* If the downloaded file is a compressed image (.img.xz / .iso.xz),
+   * decompress it in-payload to a raw bootable .img so "Download here"
+   * ends in a ready-to-boot image, not an .xz archive. */
+  char raw_out[1100];
+  int is_xz = 0;
+  {
+    size_t l = strlen(dl.path);
+    if (l > 7 &&
+        (strcasecmp(dl.path + l - 7, ".img.xz") == 0 ||
+         strcasecmp(dl.path + l - 7, ".iso.xz") == 0))
+      is_xz = 1;
+  }
+  if (is_xz) {
+    snprintf(raw_out, sizeof(raw_out), "%s", dl.path);
+    {
+      char *p = strstr(raw_out, ".img.xz");
+      if (!p)
+        p = strstr(raw_out, ".iso.xz");
+      if (p)
+        *p = '\0';
+    }
+    /* Append the correct raw extension. */
+    if (strstr(dl.path, ".img.xz"))
+      strcat(raw_out, ".img");
+    else
+      strcat(raw_out, ".iso");
+    int img_fd = open(raw_out, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (img_fd < 0) {
+      char err[512];
+      snprintf(err, sizeof(err), "Cannot create raw image: %s",
+               strerror(errno));
+      snprintf(dl.msg, sizeof(dl.msg), "%s", err);
+      dl.state = DL_FAILED;
+      return NULL;
+    }
+    const char *part_paths[1] = {dl.path};
+    uint64_t img_bytes = 0;
+    int rc = xzimg_decode(part_paths, 1, img_fd, &img_bytes, NULL, NULL);
+    close(img_fd);
+    if (rc != 0) {
+      unlink(raw_out);
+      char err[512];
+      snprintf(err, sizeof(err), "XZ decode failed (%llu bytes)",
+               (unsigned long long)img_bytes);
+      snprintf(dl.msg, sizeof(dl.msg), "%s", err);
+      dl.state = DL_FAILED;
+      return NULL;
+    }
+  }
+  snprintf(dl.msg, sizeof(dl.msg), "Ready to boot");
+  dl.state = DL_DONE;
+  return NULL;
+}
+
+/* Response sent while the download runs: polls /dlprogress until done. */
+static void send_download_started(int fd) {
+  send_str(fd, "HTTP/1.1 202 Accepted\r\n"
+               "Content-Type: text/html; charset=utf-8\r\n"
+               "Connection: close\r\n\r\n"
+               "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+               "<title>Downloading</title><body style='font-family:sans-serif;padding:16px'>"
+               "<h2>Download started</h2><pre id=s>Starting...</pre>"
+               "<p><a href='/'>Back</a></p>"
+               "<script>function p(){fetch('/dlprogress').then(function(r){return r.text();})"
+               ".then(function(t){document.getElementById('s').textContent=t;})"
+               ".catch(function(){});setTimeout(p,2000);}p();</script></body>");
+}
+
 int webui_run(struct webui_settings *s, int port, int timeout_sec) {
   int srv = socket(AF_INET, SOCK_STREAM, 0);
   if (srv < 0)
@@ -1089,63 +1168,21 @@ int webui_run(struct webui_settings *s, int port, int timeout_sec) {
       snprintf(dl.path, sizeof(dl.path), "%s/%s", DL_DIR, fname);
       snprintf(dl.url, sizeof(dl.url), "%s", url);
       dl.cancel = 0;
-      dl_run();
-      if (dl.state != DL_DONE) {
-        char err[512];
-        snprintf(err, sizeof(err), "Download failed: %s", dl.msg);
-        send_plain(cfd, 500, err);
+      dl.state = DL_RUNNING;
+      snprintf(dl.msg, sizeof(dl.msg), "Connecting");
+      pthread_t tid;
+      pthread_attr_t attr;
+      pthread_attr_init(&attr);
+      pthread_attr_setstacksize(&attr, 512 * 1024);
+      int prc = pthread_create(&tid, &attr, download_worker, NULL);
+      pthread_attr_destroy(&attr);
+      if (prc != 0) {
+        dl.state = DL_FAILED;
+        send_plain(cfd, 500, "Could not start the download.");
         goto done_download;
       }
-      /* If the downloaded file is a compressed image (.img.xz / .iso.xz),
-       * decompress it in-payload to a raw bootable .img so "Download here"
-       * ends in a ready-to-boot image, not an .xz archive. */
-      char raw_out[1100];
-      int is_xz = 0;
-      {
-        size_t l = strlen(dl.path);
-        if (l > 7 &&
-            (strcasecmp(dl.path + l - 7, ".img.xz") == 0 ||
-             strcasecmp(dl.path + l - 7, ".iso.xz") == 0))
-          is_xz = 1;
-      }
-      if (is_xz) {
-        snprintf(raw_out, sizeof(raw_out), "%s", dl.path);
-        {
-          char *p = strstr(raw_out, ".img.xz");
-          if (!p)
-            p = strstr(raw_out, ".iso.xz");
-          if (p)
-            *p = '\0';
-        }
-        /* Append the correct raw extension. */
-        if (strstr(dl.path, ".img.xz"))
-          strcat(raw_out, ".img");
-        else
-          strcat(raw_out, ".iso");
-        int img_fd = open(raw_out, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (img_fd < 0) {
-          char err[512];
-          snprintf(err, sizeof(err), "Cannot create raw image: %s",
-                   strerror(errno));
-          send_plain(cfd, 500, err);
-          goto done_download;
-        }
-        const char *part_paths[1] = {dl.path};
-        uint64_t img_bytes = 0;
-        int rc = xzimg_decode(part_paths, 1, img_fd, &img_bytes, NULL, NULL);
-        close(img_fd);
-        if (rc != 0) {
-          unlink(raw_out);
-          char err[512];
-          snprintf(err, sizeof(err), "XZ decode failed (%llu bytes)",
-                   (unsigned long long)img_bytes);
-          send_plain(cfd, 500, err);
-          goto done_download;
-        }
-      }
-      send_plain(cfd, 200,
-                 "Download complete. Image saved to "
-                 DL_DIR " and ready to boot.");
+      pthread_detach(tid);
+      send_download_started(cfd);
       goto done_download;
     } else if (!strcmp(method, "GET") && !strcmp(reqpath, "/dlprogress")) {
       char json[2048];
