@@ -42,6 +42,7 @@ int sceHttp2GetStatusCode(int, int *);
 int sceHttp2ReadData(int, void *, size_t);
 int sceHttp2SetAutoRedirect(int, int);
 int sceSslDisableVerifyOption(int);
+int sceHttp2GetResponseContentLength(int, uint64_t *);
 int sceHttp2SslDisableOption(int, int);
 /* Return codes from the experimental verify-off calls, for diagnosis. */
 static int g_verify_off_rc = -999;
@@ -266,8 +267,11 @@ static int hc_get(hc_t *h, const char *url, uint64_t from, int *status,
     return -1;
   }
 
-  *len_known = 1;
-  *len = 0; /* content-length not exposed via our sceHttp2 subset */
+  uint64_t clen = 0;
+  if (sceHttp2GetResponseContentLength(h->reqId, &clen) == 0) {
+    *len = clen;
+    *len_known = 1;
+  }
   return 0;
 }
 

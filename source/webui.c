@@ -949,11 +949,16 @@ static void send_download_started(int fd) {
                "Connection: close\r\n\r\n"
                "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
                "<title>Downloading</title><body style='font-family:sans-serif;padding:16px'>"
-               "<h2>Download started</h2><pre id=s>Starting...</pre>"
-               "<p><a href='/'>Back</a></p>"
-               "<script>function p(){fetch('/dlprogress').then(function(r){return r.text();})"
-               ".then(function(t){document.getElementById('s').textContent=t;})"
-               ".catch(function(){});setTimeout(p,2000);}p();</script></body>");
+               "<h2>Download</h2><p id=s>Starting...</p><p><a href='/'>Back</a></p>"
+               "<script>function p(){fetch('/dlprogress').then(function(r){return r.json();})"
+               ".then(function(d){var mb=(d.got/1048576).toFixed(1);"
+               "var tot=d.total?(d.total/1048576).toFixed(1):'?';"
+               "var pct=d.total?' ('+(100*d.got/d.total).toFixed(1)+'%)':'';"
+               "var sp=d.elapsed>0?(d.got/1048576/d.elapsed).toFixed(1)+' MB/s':'';"
+               "document.getElementById('s').textContent=d.state+': '+d.msg+' | '+mb+' / '+tot+' MB'+pct+' | '+sp;"
+               "if(d.state==='running')setTimeout(p,1500);"
+               "else if(d.state==='done')document.getElementById('s').textContent+=' Finished. Go back and boot Linux.';"
+               "}).catch(function(){setTimeout(p,2000);});}p();</script></body>");
 }
 
 int webui_run(struct webui_settings *s, int port, int timeout_sec) {
