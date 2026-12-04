@@ -17,7 +17,7 @@ This repository is **TheRealRexo's fork** of the upstream [ps5-linux/ps5-linux-l
 ## What's new in this fork
 
 - **Multi-firmware HV exploit**: 3.00–7.61, 11.60, 12.xx, and 13.00/13.20/13.40/13.42/13.60 (Phat/Slim); 13.60 (Pro), auto-selected from the running firmware. Only 13.xx firmwares support the REXO fork features (M.2 install, USB-less boot, and `/mnt/ext1` searches).
-- **Built-in WebUI** on port 8080 (no auto-boot) + anonymous FTP on port 21
+- **Built-in WebUI** on port 1749 (no auto-boot) + anonymous FTP on port 21
 - **OS-image picker**, boot/install target selector, install-size field, VRAM setting
 - **In-payload "Download here"**: fetch official OS images from the GitHub release straight onto the console, decompress XZ into a loop-mountable `.img` (parts concatenated)
 - **File manager** (list / upload / delete), including `/mnt/ext1` for USB-free setups

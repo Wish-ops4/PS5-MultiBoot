@@ -67,11 +67,11 @@ int main(void) {
     if (ftp_server_start(ws.upload_dir, 21) > 0)
       notify("FTP server started on port 21 (root %s).", ws.upload_dir);
 
-    notify("WebUI on port 8080. Configure and click Boot Linux "
+    notify("WebUI on port 1749. Configure and click Boot Linux "
            "(no auto-boot; transfer .img via FTP port 21 if needed)...");
 
     for (;;) {
-      if (webui_run(&ws, 8080, 300) == 0 && ws.submitted) {
+      if (webui_run(&ws, 1749, 300) == 0 && ws.submitted) {
         loader_set_paths_from_webui(&ws);
         loader_set_overrides_from_webui(&ws);
         loader_set_boot_from_webui(&ws);
