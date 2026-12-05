@@ -958,7 +958,7 @@ static void send_download_started(int fd) {
                "document.getElementById('s').textContent=d.state+': '+d.msg+' | '+mb+' / '+tot+' MB'+pct+' | '+sp;"
                "if(d.state==='running')setTimeout(p,1500);"
                "else if(d.state==='done')document.getElementById('s').textContent+=' Finished. Go back and boot Linux.';"
-               "}).catch(function(){setTimeout(p,2000);});}p();</script></body>");
+               "}).catch(function(e){document.getElementById('s').textContent='Progress unavailable: '+e;setTimeout(p,2000);});}p();</script></body>");
 }
 
 int webui_run(struct webui_settings *s, int port, int timeout_sec) {
