@@ -38,7 +38,7 @@
 #define VRAM_SIZE (512ULL * 1024 * 1024)
 #define CMD_LINE                                                               \
   "root=/dev/sda2 rw rootwait console=ttyTitania0 console=tty0 "               \
-  "video=DP-1:1920x1080@60 mitigations=off idle=halt pci=pcie_bus_perf"
+  "amdgpu.force_1080p=1 mitigations=off idle=halt pci=pcie_bus_perf"
 
 // HV layout: derive_h() returns the region base at runtime. On regular the
 // HV binary starts at the region base; on Pro it sits 8MB in.
