@@ -300,40 +300,6 @@ void trim_newline(char *s) {
   }
 }
 
-/* Read-only diagnostic: report whether the image contains a file name. Names
- * are stored as plain bytes in ext4 directory entries, so a scan finds them. */
-static void diag_image_contains(const char *img, const char *needle) {
-  int fd = open(img, O_RDONLY);
-  if (fd < 0) {
-    notify("Diag: cannot open image for search\n");
-    return;
-  }
-  size_t nl = strlen(needle);
-  static unsigned char chunk[1 << 20];
-  size_t keep = nl - 1;
-  size_t carry = 0;
-  off_t pos = 0;
-  int hit = 0;
-  for (;;) {
-    ssize_t n = pread(fd, chunk + carry, sizeof(chunk) - carry, pos);
-    if (n <= 0)
-      break;
-    size_t total = carry + (size_t)n;
-    int found = 0;
-    for (size_t i = 0; i + nl <= total && !found; i++)
-      found = memcmp(chunk + i, needle, nl) == 0;
-    if (found) {
-      hit = 1;
-      break;
-    }
-    carry = total >= keep ? keep : total;
-    memmove(chunk, chunk + total - carry, carry);
-    pos += n;
-  }
-  close(fd);
-  notify("Diag: %s %s in image\n", needle, hit ? "found" : "not found");
-}
-
 /* Reads boot files from the FAT32 partition of a GPT disk image. */
 struct fat_vol {
   uint64_t off; /* byte offset of the FAT32 partition */
@@ -489,8 +455,6 @@ out:
 }
 
 int fetch_linux(struct linux_info *info) {
-  if (webui_image[0])
-    diag_image_contains(webui_image, "pcieuartiw620_combo_v1.bin");
   char bzimage_path[256] = "";
   char initrd_path[256] = "";
 
@@ -554,7 +518,8 @@ int fetch_linux(struct linux_info *info) {
   }
   initrd_size = rd;
 
-  if (dump_device_firmwares(initrd_path) < 0) {
+  /* Firmware is only dumped from a boot folder; an image already has it. */
+  if (initrd_path[0] && dump_device_firmwares(initrd_path) < 0) {
     notify(
         "Something went wrong while dumping device firmwares - Continuing\n");
   }
