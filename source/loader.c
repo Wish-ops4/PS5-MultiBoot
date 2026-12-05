@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -299,7 +300,57 @@ void trim_newline(char *s) {
   }
 }
 
+/* Read-only diagnostic: list the GPT partitions of the selected image on the
+ * TV, with a guess at each filesystem, so the boot layout is visible. */
+static void diag_image_layout(const char *path) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    notify("Diag: cannot open image %s\n", path);
+    return;
+  }
+  unsigned char hdr[512];
+  if (pread(fd, hdr, sizeof(hdr), 512) != (ssize_t)sizeof(hdr) ||
+      memcmp(hdr, "EFI PART", 8) != 0) {
+    notify("Diag: no GPT partition table in image\n");
+    close(fd);
+    return;
+  }
+  uint64_t ent_lba = 0;
+  uint32_t nent = 0, esz = 0;
+  memcpy(&ent_lba, hdr + 72, 8);
+  memcpy(&nent, hdr + 80, 4);
+  memcpy(&esz, hdr + 84, 4);
+  if (esz < 128 || esz > 512)
+    esz = 128;
+  if (nent > 12)
+    nent = 12;
+  for (uint32_t i = 0; i < nent; i++) {
+    unsigned char ent[512];
+    if (pread(fd, ent, esz, (off_t)(ent_lba * 512 + (uint64_t)i * esz)) !=
+        (ssize_t)esz)
+      break;
+    uint64_t first = 0, last = 0;
+    memcpy(&first, ent + 32, 8);
+    memcpy(&last, ent + 40, 8);
+    if (first == 0 && last == 0)
+      continue;
+    char fs[24] = "unknown";
+    unsigned char sb[2048];
+    if (pread(fd, sb, sizeof(sb), (off_t)(first * 512)) == (ssize_t)sizeof(sb)) {
+      if (memcmp(sb + 82, "FAT32", 5) == 0)
+        snprintf(fs, sizeof(fs), "FAT32");
+      else if (sb[1024 + 56] == 0x53 && sb[1024 + 57] == 0xEF)
+        snprintf(fs, sizeof(fs), "ext4");
+    }
+    notify("Part %u: start %llu sectors, fs %s\n", (unsigned)(i + 1),
+           (unsigned long long)first, fs);
+  }
+  close(fd);
+}
+
 int fetch_linux(struct linux_info *info) {
+  if (webui_image[0])
+    diag_image_layout(webui_image);
   char bzimage_path[256];
   char initrd_path[256];
 
