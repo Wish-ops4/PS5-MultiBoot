@@ -882,7 +882,9 @@ static int read_body(int cfd, char *req, int total, int clen) {
  * thread so the page stays responsive and /dlprogress can report progress. */
 static void *download_worker(void *arg) {
   (void)arg;
+  notify("Download: worker started\n");
   dl_run();
+  notify("Download: finished with state %d\n", (int)dl.state);
   if (dl.state != DL_DONE)
     return NULL;
   /* Keep reporting "running" until the raw image is written. */
@@ -1183,7 +1185,7 @@ int webui_run(struct webui_settings *s, int port, int timeout_sec) {
       pthread_t tid;
       pthread_attr_t attr;
       pthread_attr_init(&attr);
-      pthread_attr_setstacksize(&attr, 512 * 1024);
+      pthread_attr_setstacksize(&attr, 4 * 1024 * 1024);
       int prc = pthread_create(&tid, &attr, download_worker, NULL);
       pthread_attr_destroy(&attr);
       if (prc != 0) {
