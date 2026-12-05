@@ -43,6 +43,7 @@ int sceHttp2ReadData(int, void *, size_t);
 int sceHttp2SetAutoRedirect(int, int);
 int sceSslDisableVerifyOption(int);
 int sceHttp2GetResponseContentLength(int, uint64_t *);
+int sceHttp2SetRecvTimeOut(int, uint32_t);
 int sceHttp2SslDisableOption(int, int);
 /* Return codes from the experimental verify-off calls, for diagnosis. */
 static int g_verify_off_rc = -999;
@@ -249,6 +250,8 @@ static int hc_get(hc_t *h, const char *url, uint64_t from, int *status,
       return -1;
     }
     int vrc = sceHttp2SslDisableOption(h->tmplId, 1);
+    /* Fail a stalled read after 30 s instead of hanging forever. */
+    sceHttp2SetRecvTimeOut(h->reqId, 30u * 1000u * 1000u);
     rc = sceHttp2SendRequest(h->reqId, NULL, 0);
     if (rc == 0)
       break;
