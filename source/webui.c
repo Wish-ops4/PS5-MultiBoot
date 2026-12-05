@@ -878,8 +878,11 @@ static int read_body(int cfd, char *req, int total, int clen) {
   return have;
 }
 
-/* Runs the OS image download and optional XZ decode off the web server
- * thread so the page stays responsive and /dlprogress can report progress. */
+/* Set by the web server when a download is requested; the main thread runs it. */
+static volatile int g_dl_pending = 0;
+
+/* Runs the OS image download and optional XZ decode on the main thread,
+ * while the web server answers /dlprogress from its own thread. */
 static void *download_worker(void *arg) {
   (void)arg;
   notify("Download: worker started\n");
@@ -963,7 +966,7 @@ static void send_download_started(int fd) {
                "}).catch(function(e){document.getElementById('s').textContent='Progress unavailable: '+e;setTimeout(p,2000);});}p();</script></body>");
 }
 
-int webui_run(struct webui_settings *s, int port, int timeout_sec) {
+static int webui_serve(struct webui_settings *s, int port, int timeout_sec) {
   int srv = socket(AF_INET, SOCK_STREAM, 0);
   if (srv < 0)
     return -1;
@@ -1181,19 +1184,8 @@ int webui_run(struct webui_settings *s, int port, int timeout_sec) {
       snprintf(dl.url, sizeof(dl.url), "%s", url);
       dl.cancel = 0;
       dl.state = DL_RUNNING;
-      snprintf(dl.msg, sizeof(dl.msg), "Connecting");
-      pthread_t tid;
-      pthread_attr_t attr;
-      pthread_attr_init(&attr);
-      pthread_attr_setstacksize(&attr, 4 * 1024 * 1024);
-      int prc = pthread_create(&tid, &attr, download_worker, NULL);
-      pthread_attr_destroy(&attr);
-      if (prc != 0) {
-        dl.state = DL_FAILED;
-        send_plain(cfd, 500, "Could not start the download.");
-        goto done_download;
-      }
-      pthread_detach(tid);
+      snprintf(dl.msg, sizeof(dl.msg), "Starting");
+      g_dl_pending = 1;
       send_download_started(cfd);
       goto done_download;
     } else if (!strcmp(method, "GET") && !strcmp(reqpath, "/dlprogress")) {
@@ -1214,4 +1206,44 @@ done_download:
 
   close(srv);
   return result;
+}
+
+struct serve_ctx {
+  struct webui_settings *s;
+  int port;
+  int timeout_sec;
+  int result;
+  volatile int done;
+};
+
+static void *serve_thread(void *arg) {
+  struct serve_ctx *c = (struct serve_ctx *)arg;
+  c->result = webui_serve(c->s, c->port, c->timeout_sec);
+  c->done = 1;
+  return NULL;
+}
+
+/* Runs the web server in its own thread and performs requested downloads on
+ * this (main) thread, which keeps the page responsive during a download. */
+int webui_run(struct webui_settings *s, int port, int timeout_sec) {
+  struct serve_ctx c = {s, port, timeout_sec, -1, 0};
+  pthread_t tid;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, 4 * 1024 * 1024);
+  int prc = pthread_create(&tid, &attr, serve_thread, &c);
+  pthread_attr_destroy(&attr);
+  if (prc != 0)
+    return webui_serve(s, port, timeout_sec);
+
+  while (!c.done) {
+    if (g_dl_pending) {
+      g_dl_pending = 0;
+      download_worker(NULL);
+    }
+    struct timespec ts = {0, 200000000L};
+    nanosleep(&ts, NULL);
+  }
+  pthread_join(tid, NULL);
+  return c.result;
 }
