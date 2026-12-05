@@ -303,47 +303,47 @@ int fetch_linux(struct linux_info *info) {
   char bzimage_path[256];
   char initrd_path[256];
 
-  size_t bzimage_size = find_and_get_size_of_file("bzImage", bzimage_path);
+  long bzimage_size = find_and_get_size_of_file("bzImage", bzimage_path);
   if (bzimage_size < 0) {
     notify("File bzImage not found at default paths - Aborting\n");
     return -1;
   }
 
   void *bzimage =
-      mmap(NULL, ALIGN_UP(bzimage_size, PAGE_SIZE), PROT_READ | PROT_WRITE,
+      mmap(NULL, ALIGN_UP((size_t)bzimage_size, PAGE_SIZE), PROT_READ | PROT_WRITE,
            MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (bzimage == MAP_FAILED) {
     notify("[-] Error could not allocate bzimage.\n");
     return -1;
   }
 
-  bzimage_size =
-      read_file(bzimage_path, bzimage, ALIGN_UP(bzimage_size, PAGE_SIZE));
-  if (bzimage_size < 0) {
+  int rd = read_file(bzimage_path, bzimage, ALIGN_UP((size_t)bzimage_size, PAGE_SIZE));
+  if (rd < 0) {
     notify("Something went wrong while reading bzImage - Aborting\n");
     return -1;
   }
+  bzimage_size = rd;
 
-  size_t initrd_size = find_and_get_size_of_file("initrd.img", initrd_path);
-  if (bzimage_size < 0) {
-    notify("File bzImage not found at default paths - Aborting\n");
+  long initrd_size = find_and_get_size_of_file("initrd.img", initrd_path);
+  if (initrd_size < 0) {
+    notify("File initrd.img not found at default paths - Aborting\n");
     return -1;
   }
 
   void *initrd =
-      mmap(NULL, ALIGN_UP(initrd_size, PAGE_SIZE), PROT_READ | PROT_WRITE,
+      mmap(NULL, ALIGN_UP((size_t)initrd_size, PAGE_SIZE), PROT_READ | PROT_WRITE,
            MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (initrd == MAP_FAILED) {
     notify("[-] Error could not allocate initrd.\n");
     return -1;
   }
 
-  initrd_size =
-      read_file(initrd_path, initrd, ALIGN_UP(initrd_size, PAGE_SIZE));
-  if (initrd_size < 0) {
+  rd = read_file(initrd_path, initrd, ALIGN_UP((size_t)initrd_size, PAGE_SIZE));
+  if (rd < 0) {
     notify("Something went wrong while reading initrd - Aborting\n");
     return -1;
   }
+  initrd_size = rd;
 
   if (dump_device_firmwares(initrd_path) < 0) {
     notify(
