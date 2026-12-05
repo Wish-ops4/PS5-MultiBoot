@@ -300,6 +300,54 @@ void trim_newline(char *s) {
   }
 }
 
+/* Read-only diagnostic: list the top-level files of a FAT32 partition. */
+static void diag_fat_root(int fd, uint64_t part_off) {
+  unsigned char bs[512];
+  if (pread(fd, bs, sizeof(bs), (off_t)part_off) != (ssize_t)sizeof(bs))
+    return;
+  uint16_t bps = (uint16_t)(bs[11] | (bs[12] << 8));
+  uint8_t spc = bs[13];
+  uint16_t reserved = (uint16_t)(bs[14] | (bs[15] << 8));
+  uint8_t nfats = bs[16];
+  uint32_t fatsz = (uint32_t)bs[36] | ((uint32_t)bs[37] << 8) |
+                   ((uint32_t)bs[38] << 16) | ((uint32_t)bs[39] << 24);
+  uint32_t rootclus = (uint32_t)bs[44] | ((uint32_t)bs[45] << 8) |
+                      ((uint32_t)bs[46] << 16) | ((uint32_t)bs[47] << 24);
+  if (bps == 0 || spc == 0 || rootclus < 2)
+    return;
+  uint64_t root_sec = reserved + (uint64_t)nfats * fatsz +
+                      (uint64_t)(rootclus - 2) * spc;
+  unsigned char dir[4096];
+  size_t want = (size_t)spc * bps;
+  if (want > sizeof(dir))
+    want = sizeof(dir);
+  if (pread(fd, dir, want, (off_t)(part_off + root_sec * bps)) !=
+      (ssize_t)want)
+    return;
+  int shown = 0;
+  for (size_t e = 0; e + 32 <= want && shown < 16; e += 32) {
+    if (dir[e] == 0x00)
+      break;
+    if (dir[e] == 0xE5 || dir[e + 11] == 0x0F || (dir[e + 11] & 0x08))
+      continue;
+    char name[13];
+    int n = 0;
+    for (int k = 0; k < 8 && dir[e + k] != ' '; k++)
+      name[n++] = (char)dir[e + k];
+    if (dir[e + 8] != ' ') {
+      name[n++] = '.';
+      for (int k = 8; k < 11 && dir[e + k] != ' '; k++)
+        name[n++] = (char)dir[e + k];
+    }
+    name[n] = 0;
+    uint32_t size = (uint32_t)dir[e + 28] | ((uint32_t)dir[e + 29] << 8) |
+                    ((uint32_t)dir[e + 30] << 16) |
+                    ((uint32_t)dir[e + 31] << 24);
+    notify("  file %s (%u bytes)\n", name, (unsigned)size);
+    shown++;
+  }
+}
+
 /* Read-only diagnostic: list the GPT partitions of the selected image on the
  * TV, with a guess at each filesystem, so the boot layout is visible. */
 static void diag_image_layout(const char *path) {
@@ -344,6 +392,8 @@ static void diag_image_layout(const char *path) {
     }
     notify("Part %u: start %llu sectors, fs %s\n", (unsigned)(i + 1),
            (unsigned long long)first, fs);
+    if (fs[0] == 'F')
+      diag_fat_root(fd, first * 512);
   }
   close(fd);
 }
