@@ -300,69 +300,18 @@ void trim_newline(char *s) {
   }
 }
 
-/* Read-only diagnostic: list the top-level files of a FAT32 partition. */
-static void diag_fat_root(int fd, uint64_t part_off) {
-  unsigned char bs[512];
-  if (pread(fd, bs, sizeof(bs), (off_t)part_off) != (ssize_t)sizeof(bs))
-    return;
-  uint16_t bps = (uint16_t)(bs[11] | (bs[12] << 8));
-  uint8_t spc = bs[13];
-  uint16_t reserved = (uint16_t)(bs[14] | (bs[15] << 8));
-  uint8_t nfats = bs[16];
-  uint32_t fatsz = (uint32_t)bs[36] | ((uint32_t)bs[37] << 8) |
-                   ((uint32_t)bs[38] << 16) | ((uint32_t)bs[39] << 24);
-  uint32_t rootclus = (uint32_t)bs[44] | ((uint32_t)bs[45] << 8) |
-                      ((uint32_t)bs[46] << 16) | ((uint32_t)bs[47] << 24);
-  if (bps == 0 || spc == 0 || rootclus < 2)
-    return;
-  uint64_t root_sec = reserved + (uint64_t)nfats * fatsz +
-                      (uint64_t)(rootclus - 2) * spc;
-  unsigned char dir[4096];
-  size_t want = (size_t)spc * bps;
-  if (want > sizeof(dir))
-    want = sizeof(dir);
-  if (pread(fd, dir, want, (off_t)(part_off + root_sec * bps)) !=
-      (ssize_t)want)
-    return;
-  int shown = 0;
-  for (size_t e = 0; e + 32 <= want && shown < 16; e += 32) {
-    if (dir[e] == 0x00)
-      break;
-    if (dir[e] == 0xE5 || dir[e + 11] == 0x0F || (dir[e + 11] & 0x08))
-      continue;
-    char name[13];
-    int n = 0;
-    for (int k = 0; k < 8 && dir[e + k] != ' '; k++)
-      name[n++] = (char)dir[e + k];
-    if (dir[e + 8] != ' ') {
-      name[n++] = '.';
-      for (int k = 8; k < 11 && dir[e + k] != ' '; k++)
-        name[n++] = (char)dir[e + k];
-    }
-    name[n] = 0;
-    uint32_t size = (uint32_t)dir[e + 28] | ((uint32_t)dir[e + 29] << 8) |
-                    ((uint32_t)dir[e + 30] << 16) |
-                    ((uint32_t)dir[e + 31] << 24);
-    notify("  file %s (%u bytes)\n", name, (unsigned)size);
-    shown++;
-  }
-}
+/* Reads boot files from the FAT32 partition of a GPT disk image. */
+struct fat_vol {
+  uint64_t off; /* byte offset of the FAT32 partition */
+  uint32_t bps, spc, reserved, fatsz, rootclus;
+  uint8_t nfats;
+};
 
-/* Read-only diagnostic: list the GPT partitions of the selected image on the
- * TV, with a guess at each filesystem, so the boot layout is visible. */
-static void diag_image_layout(const char *path) {
-  int fd = open(path, O_RDONLY);
-  if (fd < 0) {
-    notify("Diag: cannot open image %s\n", path);
-    return;
-  }
+static int fat_mount(int fd, struct fat_vol *v) {
   unsigned char hdr[512];
   if (pread(fd, hdr, sizeof(hdr), 512) != (ssize_t)sizeof(hdr) ||
-      memcmp(hdr, "EFI PART", 8) != 0) {
-    notify("Diag: no GPT partition table in image\n");
-    close(fd);
-    return;
-  }
+      memcmp(hdr, "EFI PART", 8) != 0)
+    return -1;
   uint64_t ent_lba = 0;
   uint32_t nent = 0, esz = 0;
   memcpy(&ent_lba, hdr + 72, 8);
@@ -370,41 +319,151 @@ static void diag_image_layout(const char *path) {
   memcpy(&esz, hdr + 84, 4);
   if (esz < 128 || esz > 512)
     esz = 128;
-  if (nent > 12)
-    nent = 12;
+  if (nent > 128)
+    nent = 128;
   for (uint32_t i = 0; i < nent; i++) {
     unsigned char ent[512];
     if (pread(fd, ent, esz, (off_t)(ent_lba * 512 + (uint64_t)i * esz)) !=
         (ssize_t)esz)
       break;
-    uint64_t first = 0, last = 0;
+    uint64_t first = 0;
     memcpy(&first, ent + 32, 8);
-    memcpy(&last, ent + 40, 8);
-    if (first == 0 && last == 0)
+    if (first == 0)
       continue;
-    char fs[24] = "unknown";
-    unsigned char sb[2048];
-    if (pread(fd, sb, sizeof(sb), (off_t)(first * 512)) == (ssize_t)sizeof(sb)) {
-      if (memcmp(sb + 82, "FAT32", 5) == 0)
-        snprintf(fs, sizeof(fs), "FAT32");
-      else if (sb[1024 + 56] == 0x53 && sb[1024 + 57] == 0xEF)
-        snprintf(fs, sizeof(fs), "ext4");
-    }
-    notify("Part %u: start %llu sectors, fs %s\n", (unsigned)(i + 1),
-           (unsigned long long)first, fs);
-    if (fs[0] == 'F')
-      diag_fat_root(fd, first * 512);
+    unsigned char bs[512];
+    if (pread(fd, bs, sizeof(bs), (off_t)(first * 512)) != (ssize_t)sizeof(bs))
+      continue;
+    if (memcmp(bs + 82, "FAT32", 5) != 0)
+      continue;
+    v->off = first * 512;
+    v->bps = (uint32_t)(bs[11] | (bs[12] << 8));
+    v->spc = bs[13];
+    v->reserved = (uint32_t)(bs[14] | (bs[15] << 8));
+    v->nfats = bs[16];
+    v->fatsz = (uint32_t)bs[36] | ((uint32_t)bs[37] << 8) |
+               ((uint32_t)bs[38] << 16) | ((uint32_t)bs[39] << 24);
+    v->rootclus = (uint32_t)bs[44] | ((uint32_t)bs[45] << 8) |
+                  ((uint32_t)bs[46] << 16) | ((uint32_t)bs[47] << 24);
+    if (v->bps == 0 || v->spc == 0 || v->rootclus < 2)
+      return -1;
+    return 0;
   }
+  return -1;
+}
+
+static uint64_t fat_cluster_off(const struct fat_vol *v, uint32_t clus) {
+  uint64_t sec = (uint64_t)v->reserved + (uint64_t)v->nfats * v->fatsz +
+                 (uint64_t)(clus - 2) * v->spc;
+  return v->off + sec * v->bps;
+}
+
+static uint32_t fat_next(int fd, const struct fat_vol *v, uint32_t clus) {
+  uint32_t next = 0;
+  uint64_t off = v->off + (uint64_t)v->reserved * v->bps + (uint64_t)clus * 4;
+  if (pread(fd, &next, 4, (off_t)off) != 4)
+    return 0x0FFFFFFF;
+  return next & 0x0FFFFFFF;
+}
+
+/* Finds a file by its 8.3 name in the FAT32 root. Returns 0 and fills the
+ * first cluster and size, or -1 if not found. */
+static int fat_find(int fd, const struct fat_vol *v, const char *name83,
+                    uint32_t *first, uint32_t *size) {
+  char want[11];
+  memset(want, ' ', sizeof(want));
+  size_t dot = strcspn(name83, ".");
+  memcpy(want, name83, dot > 8 ? 8 : dot);
+  if (name83[dot]) {
+    size_t ext = strlen(name83 + dot + 1);
+    memcpy(want + 8, name83 + dot + 1, ext > 3 ? 3 : ext);
+  }
+
+  uint32_t clus = v->rootclus;
+  size_t csz = (size_t)v->spc * v->bps;
+  unsigned char *dir = malloc(csz);
+  if (!dir)
+    return -1;
+  int found = -1;
+  while (clus >= 2 && clus < 0x0FFFFFF8 && found < 0) {
+    if (pread(fd, dir, csz, (off_t)fat_cluster_off(v, clus)) != (ssize_t)csz)
+      break;
+    for (size_t e = 0; e + 32 <= csz; e += 32) {
+      if (dir[e] == 0x00)
+        goto done;
+      if (dir[e] == 0xE5 || dir[e + 11] == 0x0F || (dir[e + 11] & 0x08))
+        continue;
+      if (memcmp(dir + e, want, 11) == 0) {
+        *first = (uint32_t)dir[e + 26] | ((uint32_t)dir[e + 27] << 8) |
+                 ((uint32_t)dir[e + 20] << 16) | ((uint32_t)dir[e + 21] << 24);
+        *size = (uint32_t)dir[e + 28] | ((uint32_t)dir[e + 29] << 8) |
+                ((uint32_t)dir[e + 30] << 16) | ((uint32_t)dir[e + 31] << 24);
+        found = 0;
+        break;
+      }
+    }
+    clus = fat_next(fd, v, clus);
+  }
+done:
+  free(dir);
+  return found;
+}
+
+/* Size of a boot file inside the selected image, or -1. */
+static long fat_file_size(const char *img, const char *name83) {
+  int fd = open(img, O_RDONLY);
+  if (fd < 0)
+    return -1;
+  struct fat_vol v;
+  uint32_t first = 0, size = 0;
+  long r = -1;
+  if (fat_mount(fd, &v) == 0 && fat_find(fd, &v, name83, &first, &size) == 0)
+    r = (long)size;
   close(fd);
+  return r;
+}
+
+/* Reads a boot file from the selected image into buf. Returns bytes read. */
+static long fat_read_file(const char *img, const char *name83, void *buf,
+                          size_t cap) {
+  int fd = open(img, O_RDONLY);
+  if (fd < 0)
+    return -1;
+  struct fat_vol v;
+  uint32_t first = 0, size = 0;
+  long r = -1;
+  if (fat_mount(fd, &v) != 0 || fat_find(fd, &v, name83, &first, &size) != 0 ||
+      size > cap) {
+    close(fd);
+    return -1;
+  }
+  size_t csz = (size_t)v.spc * v.bps;
+  uint32_t clus = first;
+  size_t got = 0;
+  while (clus >= 2 && clus < 0x0FFFFFF8 && got < size) {
+    size_t n = size - got < csz ? size - got : csz;
+    if (pread(fd, (char *)buf + got, n, (off_t)fat_cluster_off(&v, clus)) !=
+        (ssize_t)n)
+      goto out;
+    got += n;
+    clus = fat_next(fd, &v, clus);
+  }
+  if (got == size)
+    r = (long)got;
+out:
+  close(fd);
+  return r;
 }
 
 int fetch_linux(struct linux_info *info) {
-  if (webui_image[0])
-    diag_image_layout(webui_image);
-  char bzimage_path[256];
-  char initrd_path[256];
+  char bzimage_path[256] = "";
+  char initrd_path[256] = "";
 
   long bzimage_size = find_and_get_size_of_file("bzImage", bzimage_path);
+  int bz_from_img = 0;
+  if (bzimage_size < 0 && webui_image[0]) {
+    bzimage_size = fat_file_size(webui_image, "BZIMAGE");
+    bz_from_img = 1;
+  }
   if (bzimage_size < 0) {
     notify("File bzImage not found at default paths - Aborting\n");
     return -1;
@@ -418,7 +477,11 @@ int fetch_linux(struct linux_info *info) {
     return -1;
   }
 
-  int rd = read_file(bzimage_path, bzimage, ALIGN_UP((size_t)bzimage_size, PAGE_SIZE));
+  int rd = bz_from_img
+               ? (int)fat_read_file(webui_image, "BZIMAGE", bzimage,
+                                    ALIGN_UP((size_t)bzimage_size, PAGE_SIZE))
+               : read_file(bzimage_path, bzimage,
+                           ALIGN_UP((size_t)bzimage_size, PAGE_SIZE));
   if (rd < 0) {
     notify("Something went wrong while reading bzImage - Aborting\n");
     return -1;
@@ -426,6 +489,11 @@ int fetch_linux(struct linux_info *info) {
   bzimage_size = rd;
 
   long initrd_size = find_and_get_size_of_file("initrd.img", initrd_path);
+  int initrd_from_img = 0;
+  if (initrd_size < 0 && webui_image[0]) {
+    initrd_size = fat_file_size(webui_image, "INITRD.IMG");
+    initrd_from_img = 1;
+  }
   if (initrd_size < 0) {
     notify("File initrd.img not found at default paths - Aborting\n");
     return -1;
@@ -439,7 +507,11 @@ int fetch_linux(struct linux_info *info) {
     return -1;
   }
 
-  rd = read_file(initrd_path, initrd, ALIGN_UP((size_t)initrd_size, PAGE_SIZE));
+  rd = initrd_from_img
+           ? (int)fat_read_file(webui_image, "INITRD.IMG", initrd,
+                                ALIGN_UP((size_t)initrd_size, PAGE_SIZE))
+           : read_file(initrd_path, initrd,
+                       ALIGN_UP((size_t)initrd_size, PAGE_SIZE));
   if (rd < 0) {
     notify("Something went wrong while reading initrd - Aborting\n");
     return -1;
