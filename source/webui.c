@@ -995,7 +995,12 @@ int webui_run(struct webui_settings *s, int port, int timeout_sec) {
   time_t deadline = time(NULL) + timeout_sec;
   int result = -1;
 
-  while (time(NULL) < deadline) {
+  while (1) {
+    /* Keep serving while a download runs, so progress can be polled. */
+    if (dl.state == DL_RUNNING)
+      deadline = time(NULL) + timeout_sec;
+    if (time(NULL) >= deadline)
+      break;
     fd_set rfds;
     FD_ZERO(&rfds);
     FD_SET(srv, &rfds);
