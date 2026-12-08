@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/mman.h>
+#include <string.h>
 
 static int apply_1360_dma_e820_map(void *buffer, size_t length) {
   static const struct {
@@ -123,7 +124,8 @@ int prepare_resume(void **shellcode_kernel, size_t *shellcode_kernel_len) {
   }
 
   uint64_t args_va = prepare_sck_args();
-  if (update_sck_args_ptr((uint64_t)*shellcode_kernel, args_va))
+  if (!args_va ||
+      update_sck_args_ptr((uint64_t)*shellcode_kernel, args_va))
     return -1;
 
   // Install shellcode_kernel in kernel space.
@@ -164,6 +166,7 @@ int update_sck_args_ptr(uint64_t shellcode, uint64_t args) {
 
 uint64_t prepare_sck_args(void) {
   shellcode_kernel_args args;
+  memset(&args, 0, sizeof(args));
   args.fw_version = fw;
   args.ktext = ktext;
   args.kdata = kdata;
@@ -191,8 +194,16 @@ uint64_t prepare_sck_args(void) {
 
   args.linux_info_va = linux_i.linux_info;
 
-  uint64_t args_cave = pa_to_dmap(alloc_page());
-  kernel_copyin(&args, args_cave, sizeof(args));
+  uint64_t args_pa = alloc_page();
+  if (!args_pa)
+    return 0;
+
+  uint64_t args_cave = pa_to_dmap(args_pa);
+  shellcode_kernel_args readback = {0};
+  if (kernel_copyin(&args, args_cave, sizeof(args)) ||
+      kernel_copyout((intptr_t)args_cave, &readback, sizeof(readback)) ||
+      memcmp(&args, &readback, sizeof(args)))
+    return 0;
 
   return args_cave;
 }
