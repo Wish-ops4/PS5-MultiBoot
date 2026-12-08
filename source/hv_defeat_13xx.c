@@ -230,7 +230,7 @@ static uint64_t derive_h(void) {
             return 0;
 
           if (memory_type == 0 && pages <= (UINT64_MAX >> 12) &&
-              physical_base && physical_base < 0x100000000) {
+              physical_base && physical_base < 0x1000000000) {
             uint64_t region_size = pages << 12;
 
             if (region_size > 0x17FFFFF && region_size < 0x4000001)
@@ -320,8 +320,8 @@ static int setidt(int index, uint64_t function, int type, int dpl, int ist) {
   descriptor.gd_hioffset = function >> 16;
 
   return kernel_write(ktext + env_offset.IDT +
-                           index * sizeof(struct gate_descriptor),
-                       &descriptor, sizeof(descriptor));
+                            index * sizeof(struct gate_descriptor),
+                        &descriptor, sizeof(descriptor));
 }
 
 static int pin_to_core_reborn(int core) {
